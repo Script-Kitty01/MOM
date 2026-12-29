@@ -15,3 +15,7 @@ Single-context layout (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/
 ### Commit standards
 
 Use Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`) with optional `(#<issue>)`.
+
+### Branching
+
+Never commit feature work directly to `main`. Create a branch per issue (e.g. `feat/<issue>-<short-slug>`) and open a PR targeting `main` with `Closes #<issue>`.
