@@ -175,4 +175,174 @@ describe("External Adapter Mock Fallbacks", () => {
     expect(scheduled.scheduled).toBe(true);
     expect(scheduled.mode).toBe("mock");
   });
+
+  it("falls back to mock mode when calendar env vars are whitespace-only", () => {
+    const adapter = createCalendarAdapter({
+      GOOGLE_CALENDAR_CREDENTIALS: "   ",
+      GOOGLE_CALENDAR_ID: " ",
+      CALENDAR_MCP_URL: "\t",
+    });
+    expect(adapter.mode).toBe("mock");
+  });
+
+  it("uses Google Calendar REST API in live mode to lookup conflicts and schedule makeup blocks", async () => {
+    const nowMs = Date.UTC(2026, 11, 29, 10, 0, 0);
+    const conflictStartMs = nowMs + 5 * 60 * 1000;
+    const conflictEndMs = nowMs + 65 * 60 * 1000;
+    const makeupStartMs = nowMs + 3 * 60 * 60 * 1000;
+    const makeupEndMs = makeupStartMs + 60 * 60 * 1000;
+
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "gcal-evt-42",
+                summary: "Midterm Lab Exam",
+                start: { dateTime: new Date(conflictStartMs).toISOString() },
+                end: { dateTime: new Date(conflictEndMs).toISOString() },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: "gcal-makeup-99" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    const adapter = createCalendarAdapter(
+      {
+        GOOGLE_CALENDAR_CREDENTIALS: JSON.stringify({
+          access_token: "ya29.test-token",
+        }),
+        GOOGLE_CALENDAR_ID: "primary",
+      },
+      { fetchFn },
+    );
+
+    expect(adapter.mode).toBe("live");
+
+    const conflict = await adapter.findTrustedConflict({
+      startMs: nowMs,
+      endMs: nowMs + 30 * 60 * 1000,
+    });
+    expect(conflict).toEqual({
+      id: "gcal-evt-42",
+      title: "Midterm Lab Exam",
+      startMs: conflictStartMs,
+      endMs: conflictEndMs,
+      source: "google_calendar",
+    });
+
+    const [lookupUrl, lookupInit] = fetchFn.mock.calls[0];
+    expect(String(lookupUrl)).toContain(
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+    );
+    expect(String(lookupUrl)).toContain("singleEvents=true");
+    expect((lookupInit?.headers as Record<string, string>)?.Authorization).toBe(
+      "Bearer ya29.test-token",
+    );
+
+    const receipt = await adapter.scheduleMakeup({
+      checkInId: "chk-1",
+      title: "Makeup: Study",
+      startMs: makeupStartMs,
+      endMs: makeupEndMs,
+    });
+    expect(receipt).toEqual({
+      scheduled: true,
+      eventId: "gcal-makeup-99",
+      mode: "live",
+    });
+
+    const [scheduleUrl, scheduleInit] = fetchFn.mock.calls[1];
+    expect(String(scheduleUrl)).toBe(
+      "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+    );
+    expect(scheduleInit?.method).toBe("POST");
+  });
+
+  it("returns null from Google Calendar lookup when no overlapping event exists", async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const adapter = createCalendarAdapter(
+      {
+        GOOGLE_CALENDAR_CREDENTIALS: "ya29.direct-token",
+        GOOGLE_CALENDAR_ID: "study@example.com",
+      },
+      { fetchFn },
+    );
+
+    const conflict = await adapter.findTrustedConflict({
+      startMs: Date.UTC(2026, 11, 29, 10, 0, 0),
+      endMs: Date.UTC(2026, 11, 29, 10, 30, 0),
+    });
+    expect(conflict).toBeNull();
+  });
+
+  it("uses MCP endpoint in live mode when CALENDAR_MCP_URL is configured", async () => {
+    const nowMs = Date.UTC(2026, 11, 29, 10, 0, 0);
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            record: {
+              id: "mcp-evt-7",
+              title: "Advisor Meeting",
+              startMs: nowMs,
+              endMs: nowMs + 45 * 60 * 1000,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ eventId: "mcp-makeup-7" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    const adapter = createCalendarAdapter(
+      { CALENDAR_MCP_URL: "https://mcp.example.com/calendar" },
+      { fetchFn },
+    );
+    expect(adapter.mode).toBe("live");
+
+    const conflict = await adapter.findTrustedConflict({
+      startMs: nowMs,
+      endMs: nowMs + 30 * 60 * 1000,
+    });
+    expect(conflict).toEqual({
+      id: "mcp-evt-7",
+      title: "Advisor Meeting",
+      startMs: nowMs,
+      endMs: nowMs + 45 * 60 * 1000,
+      source: "mcp",
+    });
+
+    const receipt = await adapter.scheduleMakeup({
+      checkInId: "chk-mcp",
+      title: "Makeup: Study",
+      startMs: nowMs + 2 * 60 * 60 * 1000,
+      endMs: nowMs + 3 * 60 * 60 * 1000,
+    });
+    expect(receipt).toEqual({
+      scheduled: true,
+      eventId: "mcp-makeup-7",
+      mode: "live",
+    });
+  });
 });
