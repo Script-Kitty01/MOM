@@ -32,87 +32,91 @@ describe("External Adapter Mock Fallbacks", () => {
     expect(reply.length).toBeGreaterThan(10);
   });
 
-  it("streams live Moss /v1/chat/completions with required model, low reasoning effort, and recalled excuses", async () => {
-    const ssePayload = [
-      'data: {"choices":[{"delta":{"content":"Clock "}}]}\n\n',
-      'data: {"choices":[{"delta":{"content":"is ticking."}}]}\n\n',
-      'data: {"choices":[],"usage":{"total_tokens":12}}\n\n',
-      "data: [DONE]\n\n",
-    ].join("");
-
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode(ssePayload));
-            controller.close();
-          },
-        }),
-        { status: 200, headers: { "content-type": "text/event-stream" } },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    try {
-      const adapter = createFastBrainAdapter({
-        MOSS_API_KEY: "test-moss-key",
-        MOSS_BASE_URL: "https://api.mosi.cn/v1/",
-      });
-      expect(adapter.mode).toBe("live");
-
-      const chunks: string[] = [];
-      for await (const chunk of adapter.streamPushback({
-        message: "Too tired tonight",
-        taskTitle: "Evening study",
-        patternLedger: [
-          {
-            id: "exc-1",
-            kind: "EXCUSE",
-            text: "Too tired on Tuesday",
-            recordedAtMs: 100,
-          },
-          {
-            id: "win-1",
-            kind: "WIN",
-            text: "Passed Monday proof",
-            recordedAtMs: 90,
-          },
-        ],
-      })) {
-        chunks.push(chunk);
-      }
-
-      expect(chunks).toEqual(["Clock ", "is ticking."]);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
-      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe("https://api.mosi.cn/v1/chat/completions");
-      expect(init.headers).toMatchObject({
-        authorization: "Bearer test-moss-key",
-        "content-type": "application/json",
-      });
-
-      const body = JSON.parse(init.body as string) as {
-        model: string;
-        stream: boolean;
-        reasoning_effort: string;
-        messages: Array<{ role: string; content: string }>;
-      };
-      expect(body.model).toBe("nex-n2.6");
-      expect(body.stream).toBe(true);
-      expect(body.reasoning_effort).toBe("low");
-      expect(body.messages.some((m) => m.content.includes("Too tired on Tuesday"))).toBe(
-        true,
-      );
-      expect(body.messages.some((m) => m.content.includes("Passed Monday proof"))).toBe(
-        false,
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it("falls back to mock mode when Moss project env vars are whitespace-only", () => {
+    const adapter = createFastBrainAdapter({
+      MOSS_PROJECT_ID: "   ",
+      MOSS_PROJECT_KEY: "\t",
+    });
+    expect(adapter.mode).toBe("mock");
   });
 
-  it("grades Proof Check and Appeal Review deterministically without Gemini credentials", async () => {
+  it("uses @moss-js/moss client in live mode to upsert Pattern Ledger excuses and semantically recall matches", async () => {
+    const addDocs = vi.fn().mockRejectedValue(
+      Object.assign(new Error("Index not found"), { code: "NOT_FOUND" }),
+    );
+    const createIndex = vi.fn().mockResolvedValue({ jobId: "job-1", docCount: 1 });
+    const loadIndex = vi.fn().mockResolvedValue(undefined);
+    const query = vi.fn().mockResolvedValue({
+      docs: [
+        {
+          id: "exc-1",
+          text: "Too tired on Tuesday",
+          score: 0.94,
+          metadata: { kind: "EXCUSE" },
+        },
+      ],
+    });
+
+    const adapter = createFastBrainAdapter(
+      {
+        MOSS_PROJECT_ID: "9c922ca6-9e83-478c-b447-4ba4f85c6e01",
+        MOSS_PROJECT_KEY: "mo_test_key",
+        MOSS_INDEX_NAME: "mom-test-ledger",
+      },
+      {
+        createClient: async () => ({
+          createIndex,
+          addDocs,
+          loadIndex,
+          query,
+        }),
+      },
+    );
+    expect(adapter.mode).toBe("live");
+
+    const chunks: string[] = [];
+    for await (const chunk of adapter.streamPushback({
+      message: "Exhausted tonight",
+      taskTitle: "Evening study",
+      patternLedger: [
+        {
+          id: "exc-1",
+          kind: "EXCUSE",
+          text: "Too tired on Tuesday",
+          recordedAtMs: 100,
+        },
+        {
+          id: "win-1",
+          kind: "WIN",
+          text: "Passed Monday proof",
+          recordedAtMs: 90,
+        },
+      ],
+    })) {
+      chunks.push(chunk);
+    }
+
+    expect(createIndex).toHaveBeenCalledWith(
+      "mom-test-ledger",
+      [
+        {
+          id: "exc-1",
+          text: "Too tired on Tuesday",
+          metadata: { kind: "EXCUSE", recordedAtMs: "100" },
+        },
+      ],
+      { modelId: "moss-minilm" },
+    );
+    expect(loadIndex).toHaveBeenCalledWith("mom-test-ledger");
+    expect(query).toHaveBeenCalledWith("mom-test-ledger", "Exhausted tonight", {
+      topK: 3,
+      filter: { field: "kind", condition: { $eq: "EXCUSE" } },
+    });
+    expect(chunks.join("")).toContain("Too tired on Tuesday");
+    expect(chunks.join("")).toContain("Show live camera proof to pass.");
+  });
+
+  it("grades Proof Check and Appeal Review deterministically without LLM credentials", async () => {
     const adapter = createVisionAdapter({});
     expect(adapter.mode).toBe("mock");
 

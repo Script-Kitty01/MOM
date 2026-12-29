@@ -1,6 +1,6 @@
 import type { PatternLedgerEntry } from "@/lib/rulebook";
 
-export const DEFAULT_MOSS_MODEL = "nex-n2.6";
+export const DEFAULT_MOSS_INDEX_NAME = "mom-pattern-ledger";
 
 export interface FastBrainInput {
   message: string;
@@ -14,111 +14,158 @@ export interface FastBrainAdapter {
 }
 
 export interface FastBrainEnv {
-  MOSS_API_KEY?: string;
-  MOSS_BASE_URL?: string;
-  MOSS_MODEL?: string;
+  MOSS_PROJECT_ID?: string;
+  MOSS_PROJECT_KEY?: string;
+  MOSS_INDEX_NAME?: string;
 }
 
-function normalizeMossChatCompletionsUrl(rawBaseUrl: string): string {
-  const trimmed = rawBaseUrl.replace(/\/+$/, "");
-  const origin = trimmed.endsWith("/v1") ? trimmed.slice(0, -3) : trimmed;
-  return `${origin}/v1/chat/completions`;
+export interface MossQueryDoc {
+  id: string;
+  text: string;
+  score: number;
+  metadata?: Record<string, string>;
 }
 
-function formatRecalledExcuses(patternLedger: PatternLedgerEntry[]): string {
-  const excuses = patternLedger.filter((entry) => entry.kind === "EXCUSE");
-  if (excuses.length === 0) {
-    return "None recorded yet.";
-  }
-  return excuses.map((entry) => `- ${entry.text}`).join("\n");
+export interface MossIndexClient {
+  createIndex(
+    name: string,
+    docs: Array<{ id: string; text: string; metadata?: Record<string, string> }>,
+    options?: { modelId?: string },
+  ): Promise<unknown>;
+  addDocs(
+    name: string,
+    docs: Array<{ id: string; text: string; metadata?: Record<string, string> }>,
+    options?: { upsert?: boolean },
+  ): Promise<unknown>;
+  loadIndex(name: string): Promise<unknown>;
+  query(
+    name: string,
+    text: string,
+    options?: {
+      topK?: number;
+      filter?: { field: string; condition: { $eq: string } };
+    },
+  ): Promise<{ docs: MossQueryDoc[] }>;
+}
+
+export interface FastBrainOptions {
+  createClient?: (
+    projectId: string,
+    projectKey: string,
+  ) => Promise<MossIndexClient>;
+}
+
+function buildPushbackChunks(
+  taskTitle: string,
+  priorExcuseText: string | null,
+): string[] {
+  const recall = priorExcuseText
+    ? ` We saw a similar excuse before ("${priorExcuseText}").`
+    : "";
+  return [
+    `Clock is still running on "${taskTitle}".`,
+    recall,
+    " Show live camera proof to pass.",
+  ].filter((chunk) => chunk.length > 0);
+}
+
+async function defaultCreateMossClient(
+  projectId: string,
+  projectKey: string,
+): Promise<MossIndexClient> {
+  const { MossClient } = await import("@moss-js/moss");
+  return new MossClient(projectId, projectKey) as unknown as MossIndexClient;
+}
+
+function isNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === "NOT_FOUND") return true;
+  const message = (err as { message?: unknown }).message;
+  return typeof message === "string" && /not\s*found|404/i.test(message);
 }
 
 export function createFastBrainAdapter(
   env: FastBrainEnv = {
-    MOSS_API_KEY: process.env.MOSS_API_KEY,
-    MOSS_BASE_URL: process.env.MOSS_BASE_URL,
-    MOSS_MODEL: process.env.MOSS_MODEL,
+    MOSS_PROJECT_ID: process.env.MOSS_PROJECT_ID,
+    MOSS_PROJECT_KEY: process.env.MOSS_PROJECT_KEY,
+    MOSS_INDEX_NAME: process.env.MOSS_INDEX_NAME,
   },
+  options: FastBrainOptions = {},
 ): FastBrainAdapter {
-  const apiKey = env.MOSS_API_KEY?.trim();
-  const rawBaseUrl = env.MOSS_BASE_URL?.trim();
-  const hasLiveConfig = Boolean(apiKey && rawBaseUrl);
+  const projectId = env.MOSS_PROJECT_ID?.trim();
+  const projectKey = env.MOSS_PROJECT_KEY?.trim();
+  const indexName = env.MOSS_INDEX_NAME?.trim() || DEFAULT_MOSS_INDEX_NAME;
+  const hasLiveConfig = Boolean(projectId && projectKey);
 
   if (hasLiveConfig) {
-    const endpointUrl = normalizeMossChatCompletionsUrl(rawBaseUrl!);
-    const model = env.MOSS_MODEL?.trim() || DEFAULT_MOSS_MODEL;
+    const createClient = options.createClient ?? defaultCreateMossClient;
+    let clientPromise: Promise<MossIndexClient> | null = null;
+    const syncedExcuseIds = new Set<string>();
+
+    const getClient = () => {
+      if (!clientPromise) {
+        clientPromise = createClient(projectId!, projectKey!);
+      }
+      return clientPromise;
+    };
+
     return {
       mode: "live",
       async *streamPushback(input) {
-        const recalledExcuses = formatRecalledExcuses(input.patternLedger);
-        const response = await fetch(endpointUrl, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model,
-            stream: true,
-            reasoning_effort: "low",
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are MOM Fast Brain. Give brief, firm pushback grounded in Pattern Ledger excuses and propose a concrete next action (such as submitting live camera proof). You cannot change the countdown clock or modify the Active Rules Shelf.",
-              },
-              {
-                role: "user",
-                content: [
-                  `Task: ${input.taskTitle}`,
-                  `Past excuses from Pattern Ledger:\n${recalledExcuses}`,
-                  `User message: ${input.message}`,
-                ].join("\n\n"),
-              },
-            ],
-          }),
-        });
+        const excuses = input.patternLedger.filter((e) => e.kind === "EXCUSE");
+        let matchedExcuseText: string | null = excuses[0]?.text ?? null;
 
-        if (!response.ok || !response.body) {
-          throw new Error(`Moss Inference request failed with status ${response.status}`);
+        try {
+          const client = await getClient();
+          const newDocs = excuses
+            .filter((entry) => !syncedExcuseIds.has(entry.id))
+            .map((entry) => ({
+              id: entry.id,
+              text: entry.text,
+              metadata: {
+                kind: entry.kind,
+                recordedAtMs: String(entry.recordedAtMs),
+              },
+            }));
+
+          if (newDocs.length > 0) {
+            try {
+              await client.addDocs(indexName, newDocs, { upsert: true });
+            } catch (err) {
+              if (isNotFoundError(err)) {
+                await client.createIndex(indexName, newDocs, {
+                  modelId: "moss-minilm",
+                });
+              } else {
+                throw err;
+              }
+            }
+            for (const doc of newDocs) {
+              syncedExcuseIds.add(doc.id);
+            }
+          }
+
+          await client.loadIndex(indexName);
+          const result = await client.query(indexName, input.message, {
+            topK: 3,
+            filter: { field: "kind", condition: { $eq: "EXCUSE" } },
+          });
+          if (result.docs.length > 0 && result.docs[0]?.text) {
+            matchedExcuseText = result.docs[0].text;
+          }
+        } catch (err) {
+          // If the cloud index has not been created yet, stay silent and use local excuses.
+          if (!isNotFoundError(err)) {
+            throw err;
+          }
         }
 
-        const parseSseLine = (rawLine: string): string | null => {
-          const line = rawLine.trim();
-          if (!line.startsWith("data:")) return null;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") return null;
-          try {
-            const parsed = JSON.parse(payload) as {
-              choices?: Array<{ delta?: { content?: string } }>;
-            };
-            if (!parsed.choices || parsed.choices.length === 0) return null;
-            return parsed.choices[0]?.delta?.content || null;
-          } catch {
-            return null;
-          }
-        };
-
-        const decoder = new TextDecoder();
-        const reader = response.body.getReader();
-        let buffer = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            buffer += decoder.decode();
-            if (buffer.trim().length > 0) {
-              const content = parseSseLine(buffer);
-              if (content) yield content;
-            }
-            break;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const content = parseSseLine(rawLine);
-            if (content) yield content;
-          }
+        for (const chunk of buildPushbackChunks(
+          input.taskTitle,
+          matchedExcuseText,
+        )) {
+          yield chunk;
         }
       },
     };
@@ -128,18 +175,11 @@ export function createFastBrainAdapter(
     mode: "mock",
     async *streamPushback(input) {
       const priorExcuse = input.patternLedger.find((e) => e.kind === "EXCUSE");
-      const recall = priorExcuse
-        ? ` We saw a similar excuse before ("${priorExcuse.text}").`
-        : "";
-      const chunks = [
-        `Clock is still running on "${input.taskTitle}".`,
-        recall,
-        " Show live camera proof to pass.",
-      ];
-      for (const chunk of chunks) {
-        if (chunk.length > 0) {
-          yield chunk;
-        }
+      for (const chunk of buildPushbackChunks(
+        input.taskTitle,
+        priorExcuse?.text ?? null,
+      )) {
+        yield chunk;
       }
     },
   };
