@@ -33,32 +33,44 @@ export interface VisionAdapter {
   reviewAppeal(input: AppealReviewInput): Promise<AppealReviewResult>;
 }
 
+export const DEFAULT_MODEL_PROVIDER = "google";
+export const DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_LLM_APPEAL_MODEL = "gemini-helium";
+
 export interface VisionEnv {
-  GEMINI_API_KEY?: string;
-  GEMINI_GRADING_MODEL?: string;
-  GEMINI_APPEAL_MODEL?: string;
+  MODEL_PROVIDER?: string;
+  LLM_API_KEY?: string;
+  LLM_BASE_URL?: string;
+  LLM_MODEL?: string;
+  LLM_APPEAL_MODEL?: string;
 }
 
 export function createVisionAdapter(
   env: VisionEnv = {
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-    GEMINI_GRADING_MODEL: process.env.GEMINI_GRADING_MODEL,
-    GEMINI_APPEAL_MODEL: process.env.GEMINI_APPEAL_MODEL,
+    MODEL_PROVIDER: process.env.MODEL_PROVIDER,
+    LLM_API_KEY: process.env.LLM_API_KEY,
+    LLM_BASE_URL: process.env.LLM_BASE_URL,
+    LLM_MODEL: process.env.LLM_MODEL,
+    LLM_APPEAL_MODEL: process.env.LLM_APPEAL_MODEL,
   },
 ): VisionAdapter {
-  const hasLiveConfig = Boolean(env.GEMINI_API_KEY);
+  const apiKey = env.LLM_API_KEY?.trim();
+  const provider = env.MODEL_PROVIDER?.trim() || DEFAULT_MODEL_PROVIDER;
+  const gradingModel = env.LLM_MODEL?.trim() || DEFAULT_LLM_MODEL;
+  const appealModel = env.LLM_APPEAL_MODEL?.trim() || env.LLM_MODEL?.trim() || DEFAULT_LLM_APPEAL_MODEL;
+  const hasLiveConfig = Boolean(apiKey);
 
   if (hasLiveConfig) {
     return {
       mode: "live",
       async gradeProof() {
         throw new Error(
-          "Live Gemini grading is implemented in Lane B (#7); unset GEMINI_API_KEY for mock mode.",
+          `Live vision grading (${provider}/${gradingModel}) is implemented in Lane B (#7); unset LLM_API_KEY for mock mode.`,
         );
       },
       async reviewAppeal() {
         throw new Error(
-          "Live Gemini Helium appeal review is implemented in Lane B (#8); unset GEMINI_API_KEY for mock mode.",
+          `Live appeal review (${provider}/${appealModel}) is implemented in Lane B (#8); unset LLM_API_KEY for mock mode.`,
         );
       },
     };
