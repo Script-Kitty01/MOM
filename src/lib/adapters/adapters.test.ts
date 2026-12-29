@@ -291,6 +291,40 @@ describe("External Adapter Mock Fallbacks", () => {
     expect(conflict).toBeNull();
   });
 
+  it("ignores Google Calendar events created after the query window starts", async () => {
+    const nowMs = Date.UTC(2026, 11, 29, 10, 0, 0);
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "gcal-late-excuse",
+              summary: "Added right now",
+              created: new Date(nowMs + 5000).toISOString(),
+              start: { dateTime: new Date(nowMs).toISOString() },
+              end: { dateTime: new Date(nowMs + 30 * 60 * 1000).toISOString() },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const adapter = createCalendarAdapter(
+      {
+        GOOGLE_CALENDAR_CREDENTIALS: "ya29.direct-token",
+        GOOGLE_CALENDAR_ID: "primary",
+      },
+      { fetchFn },
+    );
+
+    const conflict = await adapter.findTrustedConflict({
+      startMs: nowMs,
+      endMs: nowMs + 30 * 60 * 1000,
+    });
+    expect(conflict).toBeNull();
+  });
+
   it("uses MCP endpoint in live mode when CALENDAR_MCP_URL is configured", async () => {
     const nowMs = Date.UTC(2026, 11, 29, 10, 0, 0);
     const fetchFn = vi

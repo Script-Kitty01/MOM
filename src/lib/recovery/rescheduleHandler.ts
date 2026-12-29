@@ -2,7 +2,7 @@ import type { CalendarAdapter, MakeupScheduleReceipt } from "@/lib/adapters";
 import { loadOrCreateRulebookState } from "@/lib/chat";
 import type { RulebookRepository } from "@/lib/repository";
 import { transitionRulebook } from "@/lib/rulebook";
-import { serializeHudState } from "./graceHandler";
+import { serializeHudState } from "./hudState";
 
 export const DEFAULT_MAKEUP_OFFSET_MS = 3 * 60 * 60 * 1000;
 export const DEFAULT_MAKEUP_DURATION_MS = 60 * 60 * 1000;
@@ -48,10 +48,26 @@ export function createRescheduleHandler(deps: RescheduleHandlerDeps) {
     const makeupEndMs =
       asFiniteNumber(body.makeupEndMs) ?? makeupStartMs + DEFAULT_MAKEUP_DURATION_MS;
 
-    const trustedCalendarRecord = await deps.calendar.findTrustedConflict({
-      startMs: conflictStartMs,
-      endMs: conflictEndMs,
-    });
+    let trustedCalendarRecord;
+    try {
+      trustedCalendarRecord = await deps.calendar.findTrustedConflict({
+        startMs: conflictStartMs,
+        endMs: conflictEndMs,
+      });
+    } catch (err) {
+      return Response.json(
+        {
+          accepted: false,
+          rejected: true,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Calendar conflict lookup failed.",
+          state: serializeHudState(currentState, nowMs),
+        },
+        { status: 502 },
+      );
+    }
 
     const transition = transitionRulebook(
       currentState,
@@ -82,12 +98,28 @@ export function createRescheduleHandler(deps: RescheduleHandlerDeps) {
     let makeupReceipt: MakeupScheduleReceipt | null = null;
     for (const effect of transition.effects) {
       if (effect.type === "SCHEDULE_MAKEUP") {
-        makeupReceipt = await deps.calendar.scheduleMakeup({
-          checkInId: effect.checkInId,
-          title: effect.title,
-          startMs: effect.startMs,
-          endMs: effect.endMs,
-        });
+        try {
+          makeupReceipt = await deps.calendar.scheduleMakeup({
+            checkInId: effect.checkInId,
+            title: effect.title,
+            startMs: effect.startMs,
+            endMs: effect.endMs,
+          });
+        } catch (err) {
+          return Response.json(
+            {
+              accepted: false,
+              rejected: true,
+              error:
+                err instanceof Error
+                  ? err.message
+                  : "Calendar makeup scheduling failed.",
+              trustedCalendarRecord,
+              state: serializeHudState(currentState, nowMs),
+            },
+            { status: 502 },
+          );
+        }
       }
     }
 

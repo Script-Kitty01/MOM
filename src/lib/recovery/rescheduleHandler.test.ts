@@ -186,4 +186,40 @@ describe("createRescheduleHandler", () => {
     expect(response.status).toBe(409);
     expect(scheduleMakeup).not.toHaveBeenCalled();
   });
+
+  it("returns 502 without mutating state when calendar lookup fails", async () => {
+    const repo = createMemoryRepo(
+      createInitialRulebookState({
+        checkInId: "chk-resched-4",
+        taskTitle: "Algorithms lab",
+        deadlineMs,
+        nowMs: baseNow,
+      }),
+    );
+    const calendar: CalendarAdapter = {
+      mode: "live",
+      findTrustedConflict: vi.fn().mockRejectedValue(new Error("Calendar down")),
+      scheduleMakeup: vi.fn(),
+    };
+
+    const handler = createRescheduleHandler({
+      repo,
+      calendar,
+      now: () => baseNow,
+    });
+    const response = await handler(
+      new Request("http://localhost/api/recovery/reschedule", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      }),
+    );
+
+    expect(response.status).toBe(502);
+    const body = (await response.json()) as { accepted: boolean; error: string };
+    expect(body.accepted).toBe(false);
+    expect(body.error).toContain("Calendar down");
+    const saved = await repo.load();
+    expect(saved?.status).toBe("WAITING_WINDOW");
+  });
 });

@@ -1,49 +1,9 @@
 import { loadOrCreateRulebookState } from "@/lib/chat";
-import { readActiveRulesShelf, readProofRubricsShelf } from "@/lib/memory";
 import type { RulebookRepository } from "@/lib/repository";
-import {
-  GRACE_COOLDOWN_MS,
-  transitionRulebook,
-  type RulebookState,
-} from "@/lib/rulebook";
+import { transitionRulebook } from "@/lib/rulebook";
+import { serializeHudState } from "./hudState";
 
 export const NEXT_DAY_MS = 24 * 60 * 60 * 1000;
-
-export function getGraceAvailability(state: RulebookState, nowMs: number) {
-  const recentTokens = state.graceTokensUsedAtMs.filter(
-    (ts) => nowMs - ts < GRACE_COOLDOWN_MS,
-  );
-  const graceTokensRemaining = Math.max(0, 1 - recentTokens.length);
-  const suspended =
-    state.ladderStep === "GRACE_SUSPENDED" ||
-    state.ladderStep === "ALERT_ESCALATED";
-  const graceEligible =
-    state.status === "WAITING_WINDOW" && !suspended && graceTokensRemaining > 0;
-  return { graceTokensRemaining, graceEligible };
-}
-
-export function serializeHudState(state: RulebookState, nowMs: number) {
-  const { graceTokensRemaining, graceEligible } = getGraceAvailability(
-    state,
-    nowMs,
-  );
-  return {
-    checkInId: state.checkInId,
-    taskTitle: state.taskTitle,
-    status: state.status,
-    deadlineMs: state.deadlineMs,
-    streak: state.streak,
-    ladderStep: state.ladderStep,
-    returnCheckInMs: state.returnCheckInMs,
-    graceTokensRemaining,
-    graceEligible,
-    shelves: {
-      activeRules: readActiveRulesShelf(state),
-      proofRubrics: readProofRubricsShelf(state),
-      ledgerCount: state.patternLedger.length,
-    },
-  };
-}
 
 export interface GraceHandlerDeps {
   repo: RulebookRepository;

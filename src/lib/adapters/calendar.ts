@@ -38,6 +38,7 @@ interface GoogleCalendarEvent {
   id?: string;
   summary?: string;
   status?: string;
+  created?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
 }
@@ -101,7 +102,19 @@ function createGoogleCalendarAdapter(
       }
 
       const payload = (await response.json()) as { items?: GoogleCalendarEvent[] };
-      const event = (payload.items ?? []).find((item) => item.status !== "cancelled");
+      const event = (payload.items ?? []).find((item) => {
+        if (item.status === "cancelled" || !item.id) {
+          return false;
+        }
+        // Only treat pre-declared (prior) records as Trusted Calendar Records.
+        if (item.created) {
+          const createdMs = Date.parse(item.created);
+          if (Number.isNaN(createdMs) || createdMs > query.startMs) {
+            return false;
+          }
+        }
+        return true;
+      });
       if (!event || !event.id) {
         return null;
       }

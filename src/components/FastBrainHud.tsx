@@ -36,12 +36,22 @@ interface HudStatePayload {
   ladderStep: LadderStep;
   returnCheckInMs?: number | null;
   graceTokensRemaining?: number;
+  graceSuspended?: boolean;
   graceEligible?: boolean;
   shelves: {
     activeRules: ActiveRuleItem[];
     proofRubrics: ProofRubricItem[];
     ledgerCount: number;
   };
+}
+
+function formatShortDateTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 interface RecoveryFeedback {
@@ -196,9 +206,7 @@ function InspectorContent({
   const proofRubrics = hudState?.shelves.proofRubrics ?? [];
   const ledgerCount = hudState?.shelves.ledgerCount ?? 0;
   const graceTokensRemaining = hudState?.graceTokensRemaining ?? 1;
-  const graceSuspended =
-    hudState?.ladderStep === "GRACE_SUSPENDED" ||
-    hudState?.ladderStep === "ALERT_ESCALATED";
+  const graceSuspended = hudState?.graceSuspended ?? false;
 
   return (
     <div className="flex flex-col gap-5">
@@ -317,13 +325,7 @@ function InspectorContent({
 
         {hudState?.status === "GRACE_PAUSED" && hudState.returnCheckInMs ? (
           <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2.5 py-1.5 text-[11px] text-emerald-200">
-            Paused until{" "}
-            {new Date(hudState.returnCheckInMs).toLocaleString(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
+            Paused until {formatShortDateTime(hudState.returnCheckInMs)}
           </p>
         ) : null}
 
@@ -749,12 +751,7 @@ export function FastBrainHud() {
       }
       setGraceReason("");
       const returnText = payload.returnCheckInMs
-        ? new Date(payload.returnCheckInMs).toLocaleString(undefined, {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
+        ? formatShortDateTime(payload.returnCheckInMs)
         : "tomorrow";
       setRecoveryFeedback({
         tone: "ok",
