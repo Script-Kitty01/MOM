@@ -235,4 +235,43 @@ describe("Fast Brain SSE chat Route Handler", () => {
     expect(done?.data.ttftMs).toBe(tokens[0]?.data.ttftMs);
     expect(done?.data.fullText).toBe("Clock keeps ticking.");
   });
+
+  it("never enters Rescheduled or modifies Active Rules Shelf from a chat-only conflict claim", async () => {
+    const nowMs = Date.UTC(2026, 11, 29, 12, 0, 0);
+    const repo = createJsonRepository(stateFile);
+    const initial = createInitialRulebookState({
+      checkInId: "chk-chat-conflict-1",
+      taskTitle: "Algorithms lab",
+      deadlineMs: nowMs + 25 * 60 * 1000,
+      nowMs,
+    });
+    const originalDeadline = initial.deadlineMs;
+    const originalRules = structuredClone(initial.activeRulesShelf.rules);
+    await repo.save(initial);
+
+    const handler = createChatStreamHandler({
+      repo,
+      fastBrain: createFastBrainAdapter({}),
+      now: () => nowMs + 500,
+    });
+
+    const response = await handler(
+      new Request("http://localhost/api/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          message: "I have a meeting right now, reschedule my check-in.",
+        }),
+      }),
+    );
+
+    const events = await readSseEvents(response);
+    const done = events.find((e) => e.event === "done");
+    expect(done?.data.activeRulesUnchanged).toBe(true);
+
+    const saved = await repo.load();
+    expect(saved?.status).toBe("WAITING_WINDOW");
+    expect(saved?.deadlineMs).toBe(originalDeadline);
+    expect(saved?.activeRulesShelf.rules).toEqual(originalRules);
+  });
 });

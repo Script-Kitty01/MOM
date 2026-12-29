@@ -76,6 +76,25 @@ export function createInitialRulebookState(
   };
 }
 
+export function isGraceSuspended(ladderStep: LadderStep): boolean {
+  return (
+    ladderStep === "GRACE_SUSPENDED" || ladderStep === "ALERT_ESCALATED"
+  );
+}
+
+export function getGraceAvailability(state: RulebookState, nowMs: number) {
+  const recentTokens = state.graceTokensUsedAtMs.filter(
+    (ts) => nowMs - ts < GRACE_COOLDOWN_MS,
+  );
+  const graceTokensRemaining = Math.max(0, 1 - recentTokens.length);
+  const graceSuspended = isGraceSuspended(state.ladderStep);
+  const graceEligible =
+    state.status === "WAITING_WINDOW" &&
+    !graceSuspended &&
+    graceTokensRemaining > 0;
+  return { graceTokensRemaining, graceSuspended, graceEligible, recentTokens };
+}
+
 function advanceLadder(current: LadderStep): LadderStep {
   switch (current) {
     case "NONE":
@@ -461,18 +480,16 @@ export function transitionRulebook(
           `Grace Paused is only available during Waiting Window (currently ${state.status}).`,
         );
       }
-      if (
-        state.ladderStep === "GRACE_SUSPENDED" ||
-        state.ladderStep === "ALERT_ESCALATED"
-      ) {
+      const { graceSuspended, recentTokens } = getGraceAvailability(
+        state,
+        nowMs,
+      );
+      if (graceSuspended) {
         return reject(
           state,
           "Grace Paused is currently withheld due to Grace Suspended.",
         );
       }
-      const recentTokens = state.graceTokensUsedAtMs.filter(
-        (ts) => nowMs - ts < GRACE_COOLDOWN_MS,
-      );
       if (recentTokens.length >= 1) {
         return reject(
           state,

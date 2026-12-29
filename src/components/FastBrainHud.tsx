@@ -34,11 +34,29 @@ interface HudStatePayload {
   deadlineMs: number;
   streak: number;
   ladderStep: LadderStep;
+  returnCheckInMs?: number | null;
+  graceTokensRemaining?: number;
+  graceSuspended?: boolean;
+  graceEligible?: boolean;
   shelves: {
     activeRules: ActiveRuleItem[];
     proofRubrics: ProofRubricItem[];
     ledgerCount: number;
   };
+}
+
+function formatShortDateTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+interface RecoveryFeedback {
+  tone: "ok" | "error";
+  message: string;
 }
 
 interface ChatTurn {
@@ -164,10 +182,22 @@ function InspectorContent({
   hudState,
   countdown,
   statusLabel,
+  graceReason,
+  onGraceReasonChange,
+  recoveryBusy,
+  recoveryFeedback,
+  onRequestGrace,
+  onCheckCalendar,
 }: {
   hudState: HudStatePayload | null;
   countdown: { display: string; expired: boolean; urgent: boolean };
   statusLabel: string;
+  graceReason: string;
+  onGraceReasonChange: (value: string) => void;
+  recoveryBusy: "grace" | "reschedule" | null;
+  recoveryFeedback: RecoveryFeedback | null;
+  onRequestGrace: () => void;
+  onCheckCalendar: () => void;
 }) {
   const [openShelf, setOpenShelf] = useState<"rules" | "rubrics" | null>("rules");
   const ladderIdx = getLadderIndex(hudState?.ladderStep ?? "NONE");
@@ -175,6 +205,8 @@ function InspectorContent({
   const activeRules = hudState?.shelves.activeRules ?? [];
   const proofRubrics = hudState?.shelves.proofRubrics ?? [];
   const ledgerCount = hudState?.shelves.ledgerCount ?? 0;
+  const graceTokensRemaining = hudState?.graceTokensRemaining ?? 1;
+  const graceSuspended = hudState?.graceSuspended ?? false;
 
   return (
     <div className="flex flex-col gap-5">
@@ -269,6 +301,75 @@ function InspectorContent({
           <span>No Grace</span>
           <span>Escalate</span>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-[#27272f] bg-[#111115] p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-400">
+            Fair Recovery
+          </span>
+          <span
+            className={`font-mono text-[10px] font-medium ${
+              graceSuspended
+                ? "text-rose-300"
+                : graceTokensRemaining > 0
+                  ? "text-emerald-400"
+                  : "text-zinc-500"
+            }`}
+          >
+            {graceSuspended
+              ? "Grace Suspended"
+              : `${graceTokensRemaining} token / 30d`}
+          </span>
+        </div>
+
+        {hudState?.status === "GRACE_PAUSED" && hudState.returnCheckInMs ? (
+          <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2.5 py-1.5 text-[11px] text-emerald-200">
+            Paused until {formatShortDateTime(hudState.returnCheckInMs)}
+          </p>
+        ) : null}
+
+        <input
+          type="text"
+          value={graceReason}
+          onChange={(e) => onGraceReasonChange(e.target.value)}
+          placeholder="Emergency reason..."
+          aria-label="Emergency grace reason"
+          disabled={recoveryBusy !== null}
+          className="w-full rounded-lg border border-[#27272f] bg-[#0b0b0d] px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400/70 focus:outline-none disabled:opacity-50"
+        />
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={recoveryBusy !== null || graceReason.trim().length === 0}
+            onClick={onRequestGrace}
+            className="rounded-lg border border-[#27272f] bg-[#18181f] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {recoveryBusy === "grace" ? "Pausing..." : "Grace Pause"}
+          </button>
+          <button
+            type="button"
+            disabled={recoveryBusy !== null}
+            onClick={onCheckCalendar}
+            className="rounded-lg border border-[#27272f] bg-[#18181f] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition-colors hover:border-amber-400/50 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {recoveryBusy === "reschedule" ? "Checking..." : "Check Calendar"}
+          </button>
+        </div>
+
+        {recoveryFeedback && (
+          <p
+            role="status"
+            className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
+              recoveryFeedback.tone === "ok"
+                ? "border-emerald-500/30 bg-emerald-950/40 text-emerald-200"
+                : "border-rose-500/40 bg-rose-950/40 text-rose-200"
+            }`}
+          >
+            {recoveryFeedback.message}
+          </p>
+        )}
       </div>
 
       <section aria-label="Memory shelves" className="space-y-2">
@@ -400,6 +501,9 @@ export function FastBrainHud() {
   const [sending, setSending] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [graceReason, setGraceReason] = useState("");
+  const [recoveryBusy, setRecoveryBusy] = useState<"grace" | "reschedule" | null>(null);
+  const [recoveryFeedback, setRecoveryFeedback] = useState<RecoveryFeedback | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -614,6 +718,108 @@ export function FastBrainHud() {
     void sendMessage(input);
   }
 
+  async function handleRequestGrace() {
+    const reason = graceReason.trim();
+    if (!reason || recoveryBusy !== null) return;
+    setRecoveryBusy("grace");
+    setRecoveryFeedback(null);
+    try {
+      const response = await fetch("/api/recovery/grace", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      const payload = (await response.json()) as {
+        accepted?: boolean;
+        rejectedReason?: string;
+        error?: string;
+        returnCheckInMs?: number | null;
+        state?: HudStatePayload;
+      };
+      if (payload.state) {
+        setHudState(payload.state);
+      }
+      if (!response.ok || !payload.accepted) {
+        setRecoveryFeedback({
+          tone: "error",
+          message:
+            payload.rejectedReason ??
+            payload.error ??
+            "Grace Paused request denied.",
+        });
+        return;
+      }
+      setGraceReason("");
+      const returnText = payload.returnCheckInMs
+        ? formatShortDateTime(payload.returnCheckInMs)
+        : "tomorrow";
+      setRecoveryFeedback({
+        tone: "ok",
+        message: `Grace Paused granted. Return check-in: ${returnText}.`,
+      });
+    } catch (err) {
+      setRecoveryFeedback({
+        tone: "error",
+        message:
+          err instanceof Error ? err.message : "Failed to request grace pause.",
+      });
+    } finally {
+      setRecoveryBusy(null);
+    }
+  }
+
+  async function handleCheckCalendar() {
+    if (recoveryBusy !== null) return;
+    setRecoveryBusy("reschedule");
+    setRecoveryFeedback(null);
+    try {
+      const response = await fetch("/api/recovery/reschedule", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const payload = (await response.json()) as {
+        accepted?: boolean;
+        rejectedReason?: string;
+        error?: string;
+        trustedCalendarRecord?: { title?: string } | null;
+        makeupReceipt?: { eventId?: string } | null;
+        state?: HudStatePayload;
+      };
+      if (payload.state) {
+        setHudState(payload.state);
+      }
+      if (!response.ok || !payload.accepted) {
+        setRecoveryFeedback({
+          tone: "error",
+          message:
+            payload.rejectedReason ??
+            payload.error ??
+            "No verified Trusted Calendar Record found.",
+        });
+        return;
+      }
+      const title = payload.trustedCalendarRecord?.title ?? "Calendar conflict";
+      const eventId = payload.makeupReceipt?.eventId;
+      setRecoveryFeedback({
+        tone: "ok",
+        message: eventId
+          ? `Rescheduled via "${title}". Makeup block: ${eventId}.`
+          : `Rescheduled via "${title}".`,
+      });
+    } catch (err) {
+      setRecoveryFeedback({
+        tone: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Failed to verify calendar conflict.",
+      });
+    } finally {
+      setRecoveryBusy(null);
+    }
+  }
+
   const statusLabel = hudState
     ? (STATUS_LABELS[hudState.status] ?? hudState.status)
     : "Waiting Window";
@@ -642,6 +848,12 @@ export function FastBrainHud() {
             hudState={hudState}
             countdown={countdown}
             statusLabel={statusLabel}
+            graceReason={graceReason}
+            onGraceReasonChange={setGraceReason}
+            recoveryBusy={recoveryBusy}
+            recoveryFeedback={recoveryFeedback}
+            onRequestGrace={() => void handleRequestGrace()}
+            onCheckCalendar={() => void handleCheckCalendar()}
           />
         </div>
       </aside>
@@ -714,6 +926,12 @@ export function FastBrainHud() {
                 hudState={hudState}
                 countdown={countdown}
                 statusLabel={statusLabel}
+                graceReason={graceReason}
+                onGraceReasonChange={setGraceReason}
+                recoveryBusy={recoveryBusy}
+                recoveryFeedback={recoveryFeedback}
+                onRequestGrace={() => void handleRequestGrace()}
+                onCheckCalendar={() => void handleCheckCalendar()}
               />
             </div>
           )}
