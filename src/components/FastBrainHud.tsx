@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import type {
+  ActiveRule,
+  ChatProposalKind,
+  CheckInState,
+  LadderStep,
+} from "@/lib/rulebook";
 
 interface RecalledExcuse {
   id: string;
@@ -11,7 +17,7 @@ interface RecalledExcuse {
 interface ActiveRuleItem {
   id: string;
   text: string;
-  source: string;
+  source: ActiveRule["source"];
 }
 
 interface ProofRubricItem {
@@ -24,13 +30,12 @@ interface ProofRubricItem {
 interface HudStatePayload {
   checkInId: string;
   taskTitle: string;
-  status: string;
+  status: CheckInState;
   deadlineMs: number;
   streak: number;
-  ladderStep: string;
+  ladderStep: LadderStep;
   shelves: {
     activeRules: ActiveRuleItem[];
-    recentExcuses: RecalledExcuse[];
     proofRubrics: ProofRubricItem[];
     ledgerCount: number;
   };
@@ -42,7 +47,7 @@ interface ChatTurn {
   assistantText: string;
   streaming: boolean;
   mode: "live" | "mock" | null;
-  proposalKind: string | null;
+  proposalKind: ChatProposalKind | null;
   recalledExcuses: RecalledExcuse[];
   rejected: boolean;
   rejectedReason: string | null;
@@ -51,7 +56,7 @@ interface ChatTurn {
   error: string | null;
 }
 
-const STATUS_LABELS: Record<string, string> = {
+const STATUS_LABELS: Record<CheckInState, string> = {
   WAITING_WINDOW: "Waiting Window",
   CHECKING_PROOF: "Checking Proof",
   PASSED: "Passed",
@@ -64,7 +69,7 @@ const STATUS_LABELS: Record<string, string> = {
   RESCHEDULED: "Rescheduled",
 };
 
-const LADDER_LABELS: Record<string, string> = {
+const LADDER_LABELS: Record<LadderStep, string> = {
   NONE: "Clear",
   WARNING_LOGGED: "Warning Logged",
   GRACE_SUSPENDED: "Grace Suspended",
@@ -170,94 +175,119 @@ export function FastBrainHud() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let finalized = false;
+
+      const handleBlock = (block: string) => {
+        const parsed = parseSseBlock(block);
+        if (!parsed) return;
+
+        if (parsed.event === "meta") {
+          const mode = parsed.data.mode === "live" ? "live" : "mock";
+          const recalled = Array.isArray(parsed.data.recalledExcuses)
+            ? (parsed.data.recalledExcuses as RecalledExcuse[])
+            : [];
+          updateTurn((turn) => ({
+            ...turn,
+            mode,
+            proposalKind:
+              typeof parsed.data.proposalKind === "string"
+                ? (parsed.data.proposalKind as ChatProposalKind)
+                : null,
+            recalledExcuses: recalled,
+            rejected: Boolean(parsed.data.rejected),
+            rejectedReason:
+              typeof parsed.data.rejectedReason === "string"
+                ? parsed.data.rejectedReason
+                : null,
+          }));
+        } else if (parsed.event === "token") {
+          const text = typeof parsed.data.text === "string" ? parsed.data.text : "";
+          const firstTtftMs =
+            typeof parsed.data.ttftMs === "number" ? parsed.data.ttftMs : null;
+          updateTurn((turn) => ({
+            ...turn,
+            assistantText: turn.assistantText + text,
+            serverTtftMs: turn.serverTtftMs ?? firstTtftMs,
+          }));
+        } else if (parsed.event === "done") {
+          finalized = true;
+          const clientE2eRttMs = Number((performance.now() - sentAt).toFixed(1));
+          const serverTtftMs =
+            typeof parsed.data.ttftMs === "number" ? parsed.data.ttftMs : null;
+          const nextState = parsed.data.state as
+            | {
+                taskTitle?: string;
+                status?: CheckInState;
+                deadlineMs?: number;
+                ladderStep?: LadderStep;
+                streak?: number;
+                ledgerCount?: number;
+              }
+            | undefined;
+
+          updateTurn((turn) => ({
+            ...turn,
+            streaming: false,
+            serverTtftMs: turn.serverTtftMs ?? serverTtftMs,
+            clientE2eRttMs,
+          }));
+
+          if (nextState) {
+            setHudState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    taskTitle: nextState.taskTitle ?? prev.taskTitle,
+                    status: nextState.status ?? prev.status,
+                    deadlineMs: nextState.deadlineMs ?? prev.deadlineMs,
+                    ladderStep: nextState.ladderStep ?? prev.ladderStep,
+                    streak: nextState.streak ?? prev.streak,
+                    shelves: {
+                      ...prev.shelves,
+                      ledgerCount: nextState.ledgerCount ?? prev.shelves.ledgerCount,
+                    },
+                  }
+                : prev,
+            );
+          }
+        } else if (parsed.event === "error") {
+          finalized = true;
+          updateTurn((turn) => ({
+            ...turn,
+            streaming: false,
+            error:
+              typeof parsed.data.message === "string"
+                ? parsed.data.message
+                : "Fast Brain stream error",
+          }));
+        }
+      };
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim().length > 0) {
+            handleBlock(buffer);
+          }
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
         const blocks = buffer.split("\n\n");
         buffer = blocks.pop() ?? "";
-
         for (const block of blocks) {
-          const parsed = parseSseBlock(block);
-          if (!parsed) continue;
-
-          if (parsed.event === "meta") {
-            const mode = parsed.data.mode === "live" ? "live" : "mock";
-            const recalled = Array.isArray(parsed.data.recalledExcuses)
-              ? (parsed.data.recalledExcuses as RecalledExcuse[])
-              : [];
-            updateTurn((turn) => ({
-              ...turn,
-              mode,
-              proposalKind:
-                typeof parsed.data.proposalKind === "string"
-                  ? parsed.data.proposalKind
-                  : null,
-              recalledExcuses: recalled,
-              rejected: Boolean(parsed.data.rejected),
-              rejectedReason:
-                typeof parsed.data.rejectedReason === "string"
-                  ? parsed.data.rejectedReason
-                  : null,
-            }));
-          } else if (parsed.event === "token") {
-            const text = typeof parsed.data.text === "string" ? parsed.data.text : "";
-            updateTurn((turn) => ({
-              ...turn,
-              assistantText: turn.assistantText + text,
-            }));
-          } else if (parsed.event === "done") {
-            const clientE2eRttMs = Number((performance.now() - sentAt).toFixed(1));
-            const serverTtftMs =
-              typeof parsed.data.ttftMs === "number" ? parsed.data.ttftMs : null;
-            const nextState = parsed.data.state as
-              | {
-                  taskTitle?: string;
-                  status?: string;
-                  deadlineMs?: number;
-                  ladderStep?: string;
-                  streak?: number;
-                  ledgerCount?: number;
-                }
-              | undefined;
-
-            updateTurn((turn) => ({
-              ...turn,
-              streaming: false,
-              serverTtftMs,
-              clientE2eRttMs,
-            }));
-
-            if (nextState) {
-              setHudState((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      taskTitle: nextState.taskTitle ?? prev.taskTitle,
-                      status: nextState.status ?? prev.status,
-                      deadlineMs: nextState.deadlineMs ?? prev.deadlineMs,
-                      ladderStep: nextState.ladderStep ?? prev.ladderStep,
-                      streak: nextState.streak ?? prev.streak,
-                      shelves: {
-                        ...prev.shelves,
-                        ledgerCount: nextState.ledgerCount ?? prev.shelves.ledgerCount,
-                      },
-                    }
-                  : prev,
-              );
-            }
-          } else if (parsed.event === "error") {
-            updateTurn((turn) => ({
-              ...turn,
-              streaming: false,
-              error:
-                typeof parsed.data.message === "string"
-                  ? parsed.data.message
-                  : "Fast Brain stream error",
-            }));
-          }
+          handleBlock(block);
         }
+      }
+
+      if (!finalized) {
+        const clientE2eRttMs = Number((performance.now() - sentAt).toFixed(1));
+        updateTurn((turn) => ({
+          ...turn,
+          streaming: false,
+          clientE2eRttMs: turn.clientE2eRttMs ?? clientE2eRttMs,
+          error: turn.error ?? "Stream ended before completion.",
+        }));
       }
     } catch (err) {
       updateTurn((turn) => ({
@@ -308,7 +338,7 @@ export function FastBrainHud() {
         className="grid grid-cols-3 gap-2 text-[11px]"
       >
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5">
-          <div className="font-medium text-zinc-300">Active Rules</div>
+          <div className="font-medium text-zinc-300">Active Rules Shelf</div>
           <div className="mt-0.5 text-base font-semibold text-zinc-100">
             {hudState?.shelves.activeRules.length ?? 0}
           </div>
@@ -322,7 +352,7 @@ export function FastBrainHud() {
           <div className="text-[10px] text-amber-400/90">Excuses recalled</div>
         </div>
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5">
-          <div className="font-medium text-zinc-300">Proof Rubrics</div>
+          <div className="font-medium text-zinc-300">Proof Rubrics Shelf</div>
           <div className="mt-0.5 text-base font-semibold text-zinc-100">
             {hudState?.shelves.proofRubrics.length ?? 0}
           </div>

@@ -200,4 +200,39 @@ describe("Fast Brain SSE chat Route Handler", () => {
 
     expect(response.status).toBe(400);
   });
+
+  it("streams incremental tokens and first-token ttftMs in live mode", async () => {
+    const repo = createJsonRepository(stateFile);
+    const liveAdapter = {
+      mode: "live" as const,
+      async *streamPushback() {
+        yield "Clock ";
+        yield "keeps ticking.";
+      },
+    };
+    const handler = createChatStreamHandler({
+      repo,
+      fastBrain: liveAdapter,
+      now: () => Date.UTC(2026, 11, 29, 12, 0, 0),
+    });
+
+    const response = await handler(
+      new Request("http://localhost/api/chat/stream", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Checking in" }),
+      }),
+    );
+
+    const events = await readSseEvents(response);
+    const meta = events.find((e) => e.event === "meta");
+    const tokens = events.filter((e) => e.event === "token");
+    const done = events.find((e) => e.event === "done");
+
+    expect(meta?.data.mode).toBe("live");
+    expect(tokens.map((t) => t.data.text)).toEqual(["Clock ", "keeps ticking."]);
+    expect(typeof tokens[0]?.data.ttftMs).toBe("number");
+    expect(done?.data.ttftMs).toBe(tokens[0]?.data.ttftMs);
+    expect(done?.data.fullText).toBe("Clock keeps ticking.");
+  });
 });

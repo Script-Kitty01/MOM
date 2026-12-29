@@ -1,9 +1,5 @@
 import { loadOrCreateRulebookState } from "@/lib/chat";
-import {
-  readActiveRulesShelf,
-  readProofRubricsShelf,
-  recallPatternLedgerExcuses,
-} from "@/lib/memory";
+import { readActiveRulesShelf, readProofRubricsShelf } from "@/lib/memory";
 import { createJsonRepository } from "@/lib/repository";
 
 export const runtime = "nodejs";
@@ -21,7 +17,6 @@ export async function GET(): Promise<Response> {
     ladderStep: state.ladderStep,
     shelves: {
       activeRules: readActiveRulesShelf(state),
-      recentExcuses: recallPatternLedgerExcuses(state, "", 5),
       proofRubrics: readProofRubricsShelf(state),
       ledgerCount: state.patternLedger.length,
     },

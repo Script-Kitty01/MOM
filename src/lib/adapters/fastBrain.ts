@@ -40,11 +40,13 @@ export function createFastBrainAdapter(
     MOSS_MODEL: process.env.MOSS_MODEL,
   },
 ): FastBrainAdapter {
-  const hasLiveConfig = Boolean(env.MOSS_API_KEY && env.MOSS_BASE_URL);
+  const apiKey = env.MOSS_API_KEY?.trim();
+  const rawBaseUrl = env.MOSS_BASE_URL?.trim();
+  const hasLiveConfig = Boolean(apiKey && rawBaseUrl);
 
   if (hasLiveConfig) {
-    const endpointUrl = normalizeMossChatCompletionsUrl(env.MOSS_BASE_URL!);
-    const model = env.MOSS_MODEL || DEFAULT_MOSS_MODEL;
+    const endpointUrl = normalizeMossChatCompletionsUrl(rawBaseUrl!);
+    const model = env.MOSS_MODEL?.trim() || DEFAULT_MOSS_MODEL;
     return {
       mode: "live",
       async *streamPushback(input) {
@@ -53,7 +55,7 @@ export function createFastBrainAdapter(
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: `Bearer ${env.MOSS_API_KEY}`,
+            authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
             model,
@@ -63,7 +65,7 @@ export function createFastBrainAdapter(
               {
                 role: "system",
                 content:
-                  "You are MOM Fast Brain. Give brief, firm pushback grounded in Pattern Ledger excuses. You cannot change the countdown clock or modify the Active Rules Shelf.",
+                  "You are MOM Fast Brain. Give brief, firm pushback grounded in Pattern Ledger excuses and propose a concrete next action (such as submitting live camera proof). You cannot change the countdown clock or modify the Active Rules Shelf.",
               },
               {
                 role: "user",
@@ -81,30 +83,41 @@ export function createFastBrainAdapter(
           throw new Error(`Moss Inference request failed with status ${response.status}`);
         }
 
+        const parseSseLine = (rawLine: string): string | null => {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) return null;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") return null;
+          try {
+            const parsed = JSON.parse(payload) as {
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
+            if (!parsed.choices || parsed.choices.length === 0) return null;
+            return parsed.choices[0]?.delta?.content || null;
+          } catch {
+            return null;
+          }
+        };
+
         const decoder = new TextDecoder();
         const reader = response.body.getReader();
         let buffer = "";
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim().length > 0) {
+              const content = parseSseLine(buffer);
+              if (content) yield content;
+            }
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
           for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith("data:")) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === "[DONE]") continue;
-            try {
-              const parsed = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string } }>;
-              };
-              if (!parsed.choices || parsed.choices.length === 0) continue;
-              const content = parsed.choices[0]?.delta?.content;
-              if (content) yield content;
-            } catch {
-              // Ignore malformed partial SSE frames.
-            }
+            const content = parseSseLine(rawLine);
+            if (content) yield content;
           }
         }
       },

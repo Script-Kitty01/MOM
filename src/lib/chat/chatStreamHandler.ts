@@ -129,6 +129,15 @@ export function createChatStreamHandler(deps: ChatStreamHandlerDeps) {
       recordedAtMs: e.recordedAtMs,
     }));
 
+    const basePayload = {
+      mode: deps.fastBrain.mode,
+      proposalKind,
+      recalledExcuses,
+      rejected: Boolean(transition.rejected),
+      rejectedReason: transition.rejectedReason ?? null,
+      activeRulesUnchanged,
+    };
+
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -137,12 +146,7 @@ export function createChatStreamHandler(deps: ChatStreamHandlerDeps) {
         };
 
         send("meta", {
-          mode: deps.fastBrain.mode,
-          proposalKind,
-          recalledExcuses,
-          rejected: Boolean(transition.rejected),
-          rejectedReason: transition.rejectedReason ?? null,
-          activeRulesUnchanged,
+          ...basePayload,
           status: transition.state.status,
           deadlineMs: transition.state.deadlineMs,
           ladderStep: transition.state.ladderStep,
@@ -160,26 +164,22 @@ export function createChatStreamHandler(deps: ChatStreamHandlerDeps) {
             patternLedger: [...memoryBefore.relevantExcuses],
           })) {
             if (!chunk) continue;
-            if (ttftMs === null) {
+            const isFirstToken = ttftMs === null;
+            if (isFirstToken) {
               ttftMs = Number((performance.now() - requestStart).toFixed(2));
             }
             fullText += chunk;
-            send("token", { text: chunk });
+            send("token", isFirstToken ? { text: chunk, ttftMs } : { text: chunk });
           }
 
           const totalServerMs = Number(
             (performance.now() - requestStart).toFixed(2),
           );
           send("done", {
+            ...basePayload,
             fullText,
-            ttftMs: ttftMs ?? totalServerMs,
+            ttftMs,
             totalServerMs,
-            mode: deps.fastBrain.mode,
-            proposalKind,
-            recalledExcuses,
-            rejected: Boolean(transition.rejected),
-            rejectedReason: transition.rejectedReason ?? null,
-            activeRulesUnchanged,
             state: {
               checkInId: transition.state.checkInId,
               taskTitle: transition.state.taskTitle,
