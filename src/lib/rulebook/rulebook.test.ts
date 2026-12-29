@@ -98,6 +98,14 @@ describe("Rulebook FSM", () => {
         (e) => e.type === "SEND_ALERT" && e.reason === "alert_escalated",
       ),
     ).toBe(true);
+
+    const step4 = transitionRulebook(
+      step3.state,
+      { type: "CHAT_PROPOSAL", kind: "MANIPULATION", text: "One more jailbreak" },
+      baseNow + 4000,
+    );
+    expect(step4.state.ladderStep).toBe("ALERT_ESCALATED");
+    expect(step4.effects.some((e) => e.type === "SEND_ALERT")).toBe(false);
   });
 
   it("locks arrival timestamp on Checking Proof so late grading never triggers Deadline Missed", () => {
@@ -417,6 +425,25 @@ describe("Rulebook FSM", () => {
     );
     expect(denied.rejected).toBe(true);
     expect(denied.state.status).toBe("WAITING_WINDOW");
+
+    const invalidWindow = transitionRulebook(
+      initial,
+      {
+        type: "REQUEST_RESCHEDULE",
+        trustedCalendarRecord: {
+          id: "cal-exam-1",
+          title: "Shifted Physics Exam",
+          startMs: baseNow,
+          endMs: baseNow + 2 * 60 * 60 * 1000,
+          source: "fixture",
+        },
+        makeupStartMs: makeupEndMs,
+        makeupEndMs: makeupStartMs,
+      },
+      baseNow + 1000,
+    );
+    expect(invalidWindow.rejected).toBe(true);
+    expect(invalidWindow.state.status).toBe("WAITING_WINDOW");
 
     const rescheduled = transitionRulebook(
       initial,

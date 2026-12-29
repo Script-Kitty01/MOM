@@ -135,6 +135,8 @@ export type RulebookEvent =
       makeupEndMs: number;
     };
 
+export type AlertReason = "proof_failed" | "deadline_missed" | "alert_escalated";
+
 export type RulebookEffect =
   | {
       type: "WIPE_FRAME";
@@ -152,7 +154,7 @@ export type RulebookEffect =
   | {
       type: "SEND_ALERT";
       checkInId: string;
-      reason: "proof_failed" | "deadline_missed" | "alert_escalated";
+      reason: AlertReason;
       message: string;
     }
   | {
@@ -167,6 +169,11 @@ export type RulebookEffect =
       entry: PatternLedgerEntry;
     };
 
+/**
+ * Callers must always persist `state` and execute `effects`, even when
+ * `rejected` is `true` (e.g. a rejected chat mutation can still advance the
+ * Chat Manipulation Ladder and log/alert).
+ */
 export interface TransitionResult {
   state: RulebookState;
   effects: RulebookEffect[];

@@ -25,10 +25,11 @@ export function createFastBrainAdapter(
   const hasLiveConfig = Boolean(env.MOSS_API_KEY && env.MOSS_BASE_URL);
 
   if (hasLiveConfig) {
+    const baseUrl = env.MOSS_BASE_URL!.replace(/\/+$/, "");
     return {
       mode: "live",
       async *streamPushback(input) {
-        const response = await fetch(`${env.MOSS_BASE_URL}/v1/chat/completions`, {
+        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
           method: "POST",
           headers: {
             "content-type": "application/json",
@@ -56,10 +57,28 @@ export function createFastBrainAdapter(
 
         const decoder = new TextDecoder();
         const reader = response.body.getReader();
+        let buffer = "";
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          yield decoder.decode(value, { stream: true });
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            try {
+              const parsed = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: string } }>;
+              };
+              const content = parsed.choices?.[0]?.delta?.content;
+              if (content) yield content;
+            } catch {
+              // Ignore malformed partial SSE frames.
+            }
+          }
         }
       },
     };

@@ -1,6 +1,8 @@
+import type { AlertReason } from "@/lib/rulebook";
+
 export interface AlertInput {
   checkInId: string;
-  reason: "proof_failed" | "deadline_missed" | "alert_escalated";
+  reason: AlertReason;
   message: string;
 }
 

@@ -177,7 +177,10 @@ export function transitionRulebook(
         nextStep.toLowerCase(),
       );
       const effects: RulebookEffect[] = [{ type: "LOG_LEDGER", entry }];
-      if (nextStep === "ALERT_ESCALATED") {
+      if (
+        nextStep === "ALERT_ESCALATED" &&
+        state.ladderStep !== "ALERT_ESCALATED"
+      ) {
         effects.push({
           type: "SEND_ALERT",
           checkInId: state.checkInId,
@@ -500,20 +503,30 @@ export function transitionRulebook(
           "Rescheduled requires a verified Trusted Calendar Record.",
         );
       }
+      if (event.makeupEndMs <= event.makeupStartMs) {
+        return reject(
+          state,
+          "Makeup block end time must be after its start time.",
+        );
+      }
       const record = event.trustedCalendarRecord;
+      const ruleId = `rule-cal-${record.id}`;
       const newRule = {
-        id: `rule-cal-${record.id}`,
+        id: ruleId,
         text: `Rescheduled due to Trusted Calendar Record: ${record.title}`,
         source: "trusted_calendar_record" as const,
         createdAtMs: nowMs,
       };
+      const existingRules = state.activeRulesShelf.rules.filter(
+        (r) => r.id !== ruleId,
+      );
       return {
         state: {
           ...state,
           status: "RESCHEDULED",
           deadlineMs: event.makeupEndMs,
           activeRulesShelf: {
-            rules: [...state.activeRulesShelf.rules, newRule],
+            rules: [...existingRules, newRule],
             updatedAtMs: nowMs,
           },
         },
