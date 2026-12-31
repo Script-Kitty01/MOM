@@ -1,0 +1,17 @@
+services:
+  mom:
+    build:
+      context: .
+    ports:
+      - "3000:3000"
+    environment:
+      MOM_STATE_FILE: /app/data/state.json
+    env_file:
+      - path: .env.local
+        required: false
+    volumes:
+      - mom-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  mom-data:

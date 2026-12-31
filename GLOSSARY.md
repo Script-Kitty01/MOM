@@ -1,96 +1,96 @@
 # MOM
 
-MOM is a personal anti-cheat accountability agent that pairs instant memory-backed pushback with live browser camera verification behind a deterministic rulebook.
+MOM is an accountability agent that pushes back on excuses in chat and checks live camera proof behind a strict state machine.
 
 ## Core Roles
 
 **Fast Brain**:
-The low-latency conversational lane (powered by Moss Inference) that recalls past excuses, streams immediate pushback, detects manipulation, and proposes actions without authority to change state.
+The fast chat lane that finds similar past excuses, replies right away, spots manipulation attempts, and proposes actions. It can never change state on its own.
 _Avoid_: Chatbot, LLM judge
 
 **Rulebook**:
-The deterministic state machine that owns the countdown clock, validates every **Fast Brain** and **Proof Check** proposal, and approves every state transition, grace pause, reschedule, and alert.
+The strict state machine that owns the countdown clock and approves or rejects every proposal from **Fast Brain** and **Proof Check**.
 _Avoid_: Policy engine, backend brain, AI arbiter
 
 **Proof Check**:
-The asynchronous verification pipeline that inspects a live camera frame for blur, glare, duplicates, the random hand gesture, and the task rubric.
+The background pipeline that checks a live camera frame for blur, glare, duplicates, the required hand gesture, and task completion.
 _Avoid_: Photo scan, upload validator
 
 ## Privacy & Recovery
 
 **Appeal Hold Vault**:
-Volatile, encrypted in-memory storage that holds a single failed or disputed camera frame just long enough for one **Appeal Review** before wiping it; never written to disk.
+Encrypted, temporary RAM storage that holds one failed camera frame long enough for one **Appeal Review**, then deletes it. Nothing is written to disk.
 _Avoid_: Photo cache, image store, temp bucket
 
 **Appeal Review**:
-A single-chance independent second opinion on a disputed **Proof Check** failure using the frame held in the **Appeal Hold Vault**.
+A single second check on a failed **Proof Check**, using the frame stored in the **Appeal Hold Vault**.
 _Avoid_: Re-check, manual override, retry
 
 **Outage Review**:
-A safe-hold state entered when a vision or model service stalls or times out during **Checking Proof**, preserving the frozen arrival timestamp so the user is never penalized for a service failure.
+A pause state entered when a vision or model service fails or times out during **Checking Proof**. It keeps the original upload timestamp so the user is not penalized for a service error.
 _Avoid_: Error state, timeout failure
 
 ## Check-In Lifecycle
 
 **Waiting Window**:
-The active countdown period where the **Rulebook** clock is running and a live proof upload or chat message can arrive.
+The active countdown period while the **Rulebook** clock is running and a user can send chat messages or live proof.
 _Avoid_: Active task, open timer
 
 **Checking Proof**:
-The arrival-locked state entered the instant a live camera frame reaches the server, preventing the **Waiting Window** timer from expiring while **Proof Check** runs.
+The state entered the moment a live camera frame reaches the server. The upload time is locked so the **Waiting Window** timer cannot expire while **Proof Check** runs.
 _Avoid_: Uploading, pending
 
 **Passed**:
-The terminal win state where a **Proof Check** satisfies both the live gesture and task rubric, incrementing the streak and wiping the frame immediately.
+The final win state after a **Proof Check** passes both the hand gesture and task rules. It increases the streak and deletes the frame immediately.
 _Avoid_: Done, completed, approved
 
 **Alert Sent**:
-The disputable failure state entered when a **Proof Check** fails, triggering an accountability alert while placing the failed frame in the **Appeal Hold Vault** for one optional **Appeal Review**.
+The failure state entered when a **Proof Check** fails. It sends an alert and saves the frame in the **Appeal Hold Vault** for one optional **Appeal Review**.
 _Avoid_: Failed, busted, enforcer fired
 
 **Alert Confirmed**:
-The closed failure state after an **Appeal Review** upholds a rejection or the appeal window expires, wiping the disputed frame from the **Appeal Hold Vault**.
+The final failure state after an **Appeal Review** upholds a rejection or the appeal window expires. The frame is deleted from the **Appeal Hold Vault**.
 _Avoid_: Final failure, locked
 
 **Deadline Missed**:
-The automatic failure state entered when the **Waiting Window** clock reaches zero with no arrived proof.
+The automatic failure state entered when the **Waiting Window** clock hits zero with no uploaded proof.
 _Avoid_: Expired, skipped
 
 **Grace Paused**:
-A capped emergency pause (one token per 30 days) for a genuine disruption that suspends penalties and schedules a next-day return check-in.
+An emergency pause (max one per 30 days) for a real disruption. It stops penalties and sets a return check-in for the next day.
 _Avoid_: Snoozed, free pass, excused
 
 **Rescheduled**:
-The state entered when a conflict matches a **Trusted Calendar Record**, updating the commitment plan and scheduling a makeup block.
+The state entered when a schedule conflict matches a **Trusted Calendar Record**. It updates the plan and books a makeup block.
 _Avoid_: Moved, deferred
 
 ## Manipulation & Memory
 
 **Chat Manipulation Ladder**:
-The three-step escalation sequence triggered by begging, sweet-talking, or jailbreak chat attempts without ever touching the clock: **Warning Logged** → **Grace Suspended** → **Alert Escalated**.
+A three-step penalty sequence for begging, sweet-talking, or trying to bypass rules in chat, without ever changing the clock: **Warning Logged** → **Grace Suspended** → **Alert Escalated**.
 _Avoid_: Strike counter, spam filter
 
 **Warning Logged**:
-First step on the **Chat Manipulation Ladder**: firm pushback calling out the excuse while the **Waiting Window** keeps ticking untouched.
+Step 1 of the **Chat Manipulation Ladder**: replies firmly to call out the excuse while the **Waiting Window** keeps running.
 
 **Grace Suspended**:
-Second step on the **Chat Manipulation Ladder**: temporarily withholds **Grace Paused** eligibility so repeated manipulation cannot unlock extensions.
+Step 2 of the **Chat Manipulation Ladder**: blocks **Grace Paused** temporarily so repeated chat pressure cannot earn an extension.
 
 **Alert Escalated**:
-Third step on the **Chat Manipulation Ladder**: triggers an accountability alert without continuing to debate in chat.
+Step 3 of the **Chat Manipulation Ladder**: sends an accountability alert instead of continuing to argue in chat.
 
 **Active Rules Shelf**:
-The protected memory shelf containing habits and strict fairness rules, writable only by the **Rulebook** after a verified **Trusted Calendar Record** conflict — never from chat.
+Protected memory storing habits and fairness rules. Only the **Rulebook** can edit it after a verified **Trusted Calendar Record** conflict — never from chat.
 _Avoid_: System prompt, chat rules
 
 **Pattern Ledger**:
-The memory shelf recording verified wins, warnings, and past excuses for fast recall, kept strictly separate from **Active Rules Shelf**.
+Memory storing past wins, warnings, alerts, and excuses for quick recall. Kept strictly separate from the **Active Rules Shelf**.
 _Avoid_: Chat history, memory dump
 
 **Proof Rubrics Shelf**:
-The read-only memory shelf defining what genuine live task proof looks like for a **Proof Check**.
+Read-only memory defining what counts as valid proof during a **Proof Check**.
 _Avoid_: Grading notes, examples
 
 **Trusted Calendar Record**:
-A pre-declared schedule entry verified outside chat that is the sole valid basis for entering **Rescheduled**.
+A schedule entry verified outside chat. It is the only valid proof for entering **Rescheduled**.
 _Avoid_: Self-declared conflict, chat excuse

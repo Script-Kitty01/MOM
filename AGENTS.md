@@ -19,3 +19,7 @@ Use Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore
 ### Branching
 
 Never commit feature work directly to `main`. Create a branch per issue (e.g. `feat/<issue>-<short-slug>`) and open a PR targeting `main` with `Closes #<issue>`.
+
+### Writing style
+
+Use simple, direct technical English in chat, issues, PRs, and docs. Keep exact domain terms from `GLOSSARY.md` and code identifiers (e.g. `Waiting Window`), and pair them with short, everyday sentences.

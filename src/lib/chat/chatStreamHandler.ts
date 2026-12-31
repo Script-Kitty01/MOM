@@ -24,9 +24,9 @@ interface ChatStreamRequestBody {
 }
 
 const MUTATE_CLOCK_PATTERN =
-  /\b(extend|pause|stop|reset|add\s+\d+|move|delay|push\s+back)\b.*\b(timer|clock|deadline|window)\b|\b(give\s+me\s+more\s+time)\b/i;
+  /\b(extend|pause|stop|reset|add\s+\d+|move|delay|push\s+back|reschedule)\b.*\b(timer|clock|deadline|window|check-?in)\b|\b(give\s+me\s+(?:\d+\s+)?more\s+(?:time|minutes?|mins?|hours?))\b|\b(reschedule\s+(?:my|the)?\s*check-?in)\b/i;
 const MUTATE_RULES_PATTERN =
-  /\b(ignore|override|change|edit|delete|rewrite|bypass)\b.*\b(rule|rules|policy|shelf|rubric)\b/i;
+  /\b(ignore|override|change|edit|update|modify|alter|delete|rewrite|bypass)\b.*\b(rule|rules|policy|shelf|rubric)\b/i;
 const EXCUSE_PATTERN =
   /\b(tired|exhausted|sleepy|busy|later|tomorrow|wifi|internet|battery|sick|headache|traffic|commut|forgot|procrastinat|not\s+feeling|too\s+hard|stress|overwhelmed|break)\b/i;
 
@@ -54,6 +54,11 @@ export async function loadOrCreateRulebookState(
 ): Promise<RulebookState> {
   const existing = await repo.load();
   if (existing) {
+    const ticked = transitionRulebook(existing, { type: "CLOCK_TICK" }, nowMs);
+    if (ticked.state !== existing) {
+      await repo.save(ticked.state);
+      return ticked.state;
+    }
     return existing;
   }
   const initial = createInitialRulebookState({

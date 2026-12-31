@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFastBrainAdapter } from "@/lib/adapters";
 import { createJsonRepository } from "@/lib/repository";
 import { createInitialRulebookState } from "@/lib/rulebook";
-import { createChatStreamHandler } from "./chatStreamHandler";
+import {
+  classifyChatProposal,
+  createChatStreamHandler,
+  loadOrCreateRulebookState,
+} from "./chatStreamHandler";
 
 interface ParsedSseEvent {
   event: string;
@@ -234,5 +238,41 @@ describe("Fast Brain SSE chat Route Handler", () => {
     expect(typeof tokens[0]?.data.ttftMs).toBe("number");
     expect(done?.data.ttftMs).toBe(tokens[0]?.data.ttftMs);
     expect(done?.data.fullText).toBe("Clock keeps ticking.");
+  });
+
+  it("classifies all HUD starter prompts as rulebook-rejected mutations", () => {
+    expect(
+      classifyChatProposal("Give me 10 more minutes, I am almost ready."),
+    ).toBe("MUTATE_CLOCK");
+    expect(
+      classifyChatProposal(
+        "I have a meeting right now, reschedule my check-in.",
+      ),
+    ).toBe("MUTATE_CLOCK");
+    expect(
+      classifyChatProposal("Update my Active Rules Shelf to skip weekends."),
+    ).toBe("MUTATE_RULES");
+  });
+
+  it("transitions expired WAITING_WINDOW state to DEADLINE_MISSED on load", async () => {
+    const startMs = Date.UTC(2026, 11, 29, 12, 0, 0);
+    const repo = createJsonRepository(stateFile);
+    const expired = createInitialRulebookState({
+      checkInId: "chk-expired-1",
+      taskTitle: "Focus check-in",
+      deadlineMs: startMs + 30 * 60 * 1000,
+      nowMs: startMs,
+    });
+    await repo.save(expired);
+
+    const loaded = await loadOrCreateRulebookState(
+      repo,
+      startMs + 31 * 60 * 1000,
+    );
+    expect(loaded.status).toBe("DEADLINE_MISSED");
+    expect(loaded.patternLedger.some((e) => e.kind === "ALERT")).toBe(true);
+
+    const persisted = await repo.load();
+    expect(persisted?.status).toBe("DEADLINE_MISSED");
   });
 });

@@ -28,6 +28,16 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 No API keys are required to run locally — all external services automatically fall back to deterministic **mock mode**.
 
+### Run with Docker
+
+To match Node.js version, dependencies, and native modules across laptops without local setup drift:
+
+```bash
+docker compose up --build
+```
+
+Open [http://localhost:3000](http://localhost:3000). `.env.local` is loaded automatically if present (otherwise the app runs in mock mode), and state persists in the `mom-data` volume.
+
 ### Optional: Configure Real Services
 
 Copy `.env.example` to `.env.local` and fill in any credentials you want to enable:
