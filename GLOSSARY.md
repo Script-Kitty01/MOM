@@ -80,8 +80,12 @@ Step 2 of the **Chat Manipulation Ladder**: blocks **Grace Paused** temporarily 
 Step 3 of the **Chat Manipulation Ladder**: sends an accountability alert instead of continuing to argue in chat.
 
 **Active Rules Shelf**:
-Protected memory storing habits and fairness rules. Only the **Rulebook** can edit it after a verified **Trusted Calendar Record** conflict — never from chat.
+Protected memory storing habits, fairness rules, and the active **Strictness Profile**. Only the **Rulebook** can edit it (after a verified **Trusted Calendar Record** conflict or between check-ins) — never from chat.
 _Avoid_: System prompt, chat rules
+
+**Strictness Profile**:
+One of three presets (`Gentle`, `Balanced`, `Strict`) set before a check-in starts. It controls the **Rulebook** strictness (default window, minimum proof score, ladder strikes) and **Fast Brain** tone, and stays locked during an active **Waiting Window**.
+_Avoid_: Personality type, MBTI, mood slider
 
 **Pattern Ledger**:
 Memory storing past wins, warnings, alerts, and excuses for quick recall. Kept strictly separate from the **Active Rules Shelf**.
